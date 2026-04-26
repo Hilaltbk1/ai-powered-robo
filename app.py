@@ -1,680 +1,475 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-try:
-    import shap
-    SHAP_AVAILABLE = True
-except ImportError:
-    SHAP_AVAILABLE = False
-    print("Warning: SHAP not available. Explanations will be simplified.")
+from fastapi.responses import JSONResponse
 import uvicorn
 import numpy as np
 import pandas as pd
 import joblib
 from pydantic import BaseModel
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 import uuid
 import json
 from datetime import datetime
 import os
 
-import os
+# Karar destek sistemi modülünü import et
+from decision_support import DecisionSupportSystem, Criterion, InvestmentType
 
-app = FastAPI(title="Robo-Advisor Pre-Screening Tool")
+app = FastAPI(title="Bireysel Yatırım Tercihi Karar Destek Sistemi")
 
-# Add CORS middleware for frontend integration
+# CORS middleware ekle - Tüm origin'lere izin ver (credentials olmadan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify your frontend domain
-    allow_credentials=True,
+    allow_origins=["*"],  # Tüm origin'lere izin ver
+    allow_credentials=False,  # credentials kullanmıyoruz
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Load the trained model with error handling
-try:
-    model = joblib.load("model.joblib")
-    print("✅ Model loaded successfully")
-except (FileNotFoundError, ModuleNotFoundError) as e:
-    print(f"⚠️ Model loading failed: {e}")
-    print("🔄 Training new model...")
-    import subprocess
-    subprocess.run(["python", "train-script.py"], check=True)
-    model = joblib.load("model.joblib")
-    print("✅ New model trained and loaded")
+# Karar destek sistemi örneği oluştur
+dss = DecisionSupportSystem()
 
-# Initialize SHAP explainer
-try:
-    if SHAP_AVAILABLE:
-        explainer = shap.TreeExplainer(model)
-        print("✅ SHAP explainer initialized")
-    else:
-        explainer = None
-        print("⚠️ SHAP not available, using simplified explanations")
-except Exception as e:
-    print(f"⚠️ SHAP initialization failed: {e}")
-    explainer = None
+# Oturum yönetimi için bellek depolama
+sessions = {}
 
-# In-memory storage for demo (use database in production)
-assessment_sessions = {}
-assessment_logs = []
+# Pydantic modelleri
+class AHPComparison(BaseModel):
+    """AHP karşılaştırma matrisi için model"""
+    criterion1: str
+    criterion2: str
+    value: float  # 1-9 ölçeği
 
-# Original ClientData model for backward compatibility
-class ClientData(BaseModel):
-    age: int
-    income: int
-    risk_tolerance: int
-    investment_horizon: int
+class UserPreferences(BaseModel):
+    """Kullanıcı tercihleri"""
+    risk_tolerance: int = 3  # 1-5 ölçeği
+    investment_horizon: int = 5  # yıl
+    liquidity_need: int = 3  # 1-5 ölçeği
+    return_expectation: int = 3  # 1-5 ölçeği
+    scenario: str = "normal"  # normal, risk_onemsiz, getiri_odakli, guvenli
 
-# New data models for pre-screening tool
-class DemographicInfo(BaseModel):
-    age: int
-    income: int
-    employment_status: str  # "employed", "self_employed", "unemployed", "retired"
-    location: str
-    dependents: int
-    marital_status: str  # "single", "married", "divorced", "widowed"
-    
-    # Add validation
-    class Config:
-        @staticmethod
-        def schema_extra(schema, model_type):
-            schema["properties"]["age"]["minimum"] = 18
-            schema["properties"]["age"]["maximum"] = 100
-            schema["properties"]["income"]["minimum"] = 20000
-            schema["properties"]["income"]["maximum"] = 50000000
-            schema["properties"]["dependents"]["minimum"] = 0
-            schema["properties"]["dependents"]["maximum"] = 20
+class CustomWeights(BaseModel):
+    """Özel kriter ağırlıkları"""
+    risk_weight: float = 0.3
+    return_weight: float = 0.3
+    liquidity_weight: float = 0.2
+    maturity_weight: float = 0.2
 
-class FinancialGoals(BaseModel):
-    primary_goal: str  # "retirement", "home_purchase", "education", "wealth_building", "emergency_fund"
-    target_amount: Optional[int] = None
-    time_horizon: int  # years
-    current_savings: int
-    monthly_expenses: int
-    existing_debt: int
-    emergency_fund_months: int
-    
-    # Add validation
-    class Config:
-        @staticmethod
-        def schema_extra(schema, model_type):
-            schema["properties"]["target_amount"]["minimum"] = 1000
-            schema["properties"]["target_amount"]["maximum"] = 100000000
-            schema["properties"]["time_horizon"]["minimum"] = 1
-            schema["properties"]["time_horizon"]["maximum"] = 50
-            schema["properties"]["current_savings"]["minimum"] = 0
-            schema["properties"]["current_savings"]["maximum"] = 50000000
-            schema["properties"]["monthly_expenses"]["minimum"] = 0
-            schema["properties"]["monthly_expenses"]["maximum"] = 1000000
-            schema["properties"]["existing_debt"]["minimum"] = 0
-            schema["properties"]["existing_debt"]["maximum"] = 50000000
-            schema["properties"]["emergency_fund_months"]["minimum"] = 0
-            schema["properties"]["emergency_fund_months"]["maximum"] = 12
+class InvestmentDecisionRequest(BaseModel):
+    """Yatırım kararı isteği"""
+    preferences: UserPreferences
+    custom_weights: Optional[CustomWeights] = None
+    ahp_comparisons: Optional[List[AHPComparison]] = None
 
-class RiskAssessmentResponse(BaseModel):
-    question_id: int
-    selected_option: str
-    score: int
+# CORS için OPTIONS endpoint'i
+@app.options("/{path:path}")
+async def options_handler(path: str):
+    return {"message": "CORS preflight"}
 
-class CompleteAssessment(BaseModel):
-    session_id: str
-    demographics: DemographicInfo
-    financial_goals: FinancialGoals
-    risk_responses: List[RiskAssessmentResponse]
-
-# Original endpoints for backward compatibility
-@app.post("/predict")
-def predict_risk_level(data: ClientData):
-    input_df = pd.DataFrame([data.model_dump()])
-    prediction = model.predict(input_df)[0]
-    
-    # Risk level categories
-    risk_levels = {
-        1: "Very Conservative",
-        2: "Conservative", 
-        3: "Moderate",
-        4: "Aggressive",
-        5: "Very Aggressive"
-    }
-    
-    return {
-        "predicted_risk_level": int(prediction),
-        "risk_category": risk_levels[int(prediction)]
-    }
-
-@app.post("/explain")
-def explain_risk_level(data: ClientData):
-    try:
-        input_df = pd.DataFrame([data.model_dump()])
-        
-        # Get prediction for context
-        prediction = model.predict(input_df)[0]
-        prediction = int(prediction)  # Ensure it's a scalar
-        
-        # Generate SHAP values
-        shap_values = explainer.shap_values(input_df)
-        
-        # Handle multi-class SHAP values
-        if isinstance(shap_values, list):
-            # For multi-class, get SHAP values for predicted class
-            predicted_class_idx = prediction - 1  # Assuming classes 1-5, convert to 0-4
-            if predicted_class_idx < 0 or predicted_class_idx >= len(shap_values):
-                predicted_class_idx = 0  # Default to first class if index is out of bounds
-            shap_vals = shap_values[predicted_class_idx][0]
-        else:
-            shap_vals = shap_values[0]
-        
-        # Ensure shap_vals is a 1D array
-        if len(shap_vals.shape) > 1:
-            shap_vals = shap_vals.flatten()
-        
-        # Create feature importance dictionary
-        feature_names = input_df.columns.tolist()
-        feature_importance = dict(zip(feature_names, shap_vals.tolist()))
-        
-        # Generate user-friendly explanation
-        risk_levels = {
-            1: "Very Conservative",
-            2: "Conservative", 
-            3: "Moderate",
-            4: "Aggressive",
-            5: "Very Aggressive"
-        }
-        
-        # Find the most influential features
-        sorted_features = sorted(feature_importance.items(), key=lambda x: abs(x[1]), reverse=True)
-        top_positive = [f for f, v in sorted_features if v > 0][:2]
-        top_negative = [f for f, v in sorted_features if v < 0][:2]
-        
-        # Create explanation text
-        explanation_text = f"Based on your profile, we recommend a {risk_levels[prediction]} (Level {prediction}) investment strategy. "
-        
-        if top_positive:
-            explanation_text += f"Factors increasing your risk capacity: "
-            for feature in top_positive:
-                value = input_df[feature].iloc[0]
-                if feature == "age":
-                    explanation_text += f"your age of {value} years, "
-                elif feature == "income":
-                    explanation_text += f"your annual income of ${value:,}, "
-                elif feature == "risk_tolerance":
-                    explanation_text += f"your risk tolerance level of {value}/5, "
-                elif feature == "investment_horizon":
-                    explanation_text += f"your {value}-year investment timeline, "
-            explanation_text = explanation_text.rstrip(", ") + ". "
-        
-        if top_negative:
-            explanation_text += f"Factors suggesting lower risk: "
-            for feature in top_negative:
-                value = input_df[feature].iloc[0]
-                if feature == "age":
-                    explanation_text += f"your age of {value} years, "
-                elif feature == "income":
-                    explanation_text += f"your annual income of ${value:,}, "
-                elif feature == "risk_tolerance":
-                    explanation_text += f"your risk tolerance level of {value}/5, "
-                elif feature == "investment_horizon":
-                    explanation_text += f"your {value}-year investment timeline, "
-            explanation_text = explanation_text.rstrip(", ") + ". "
-        
-        return {
-            "predicted_risk_level": prediction,
-            "risk_category": risk_levels[prediction],
-            "user_friendly_explanation": explanation_text,
-            "feature_importance": feature_importance,
-            "detailed_explanation": {
-                name: {
-                    "value": float(input_df[name].iloc[0]),
-                    "shap_value": float(importance),
-                    "impact": "increases" if importance > 0 else "decreases"
-                }
-                for name, importance in feature_importance.items()
-            }
-        }
-    except Exception as e:
-        return {"error": f"Explanation generation failed: {str(e)}"}
-
-# New Pre-Screening Tool API Endpoints
-
-@app.post("/start-assessment")
-def start_assessment():
-    """Initialize a new assessment session"""
-    session_id = str(uuid.uuid4())
-    
-    assessment_sessions[session_id] = {
-        "created_at": datetime.now().isoformat(),
-        "status": "started",
-        "demographics": None,
-        "financial_goals": None,
-        "risk_responses": [],
-        "completed": False
-    }
-    
-    return {
-        "session_id": session_id,
-        "message": "Assessment session started",
-        "next_step": "/submit-demographics"
-    }
-@app.post("/submit-demographics")
-def submit_demographics(session_id: str, demographics: DemographicInfo):
-    """Submit demographic information"""
-    if session_id not in assessment_sessions:
-        raise HTTPException(status_code=404, detail="Assessment session not found")
-    
-    # Additional validation
-    if not (18 <= demographics.age <= 100):
-        raise HTTPException(status_code=400, detail="Age must be between 18 and 100")
-    if not (20000 <= demographics.income <= 50000000):
-        raise HTTPException(status_code=400, detail="Income must be between $20,000 and $50 million")
-    if not (0 <= demographics.dependents <= 20):
-        raise HTTPException(status_code=400, detail="Number of dependents must be between 0 and 20")
-    
-    assessment_sessions[session_id]["demographics"] = demographics.dict()
-    assessment_sessions[session_id]["status"] = "demographics_complete"
-    
-    return {
-        "session_id": session_id,
-        "message": "Demographics saved successfully",
-        "next_step": "/submit-financial-goals"
-    }
-
-@app.post("/submit-financial-goals")
-def submit_financial_goals(session_id: str, financial_goals: FinancialGoals):
-    """Submit financial goals and situation"""
-    if session_id not in assessment_sessions:
-        raise HTTPException(status_code=404, detail="Assessment session not found")
-    
-    # Additional validation
-    if financial_goals.target_amount is not None and not (1000 <= financial_goals.target_amount <= 100000000):
-        raise HTTPException(status_code=400, detail="Target amount must be between $1,000 and $100 million")
-    if not (1 <= financial_goals.time_horizon <= 50):
-        raise HTTPException(status_code=400, detail="Time horizon must be between 1 and 50 years")
-    if not (0 <= financial_goals.current_savings <= 50000000):
-        raise HTTPException(status_code=400, detail="Current savings must be between $0 and $50 million")
-    if not (0 <= financial_goals.monthly_expenses <= 1000000):
-        raise HTTPException(status_code=400, detail="Monthly expenses must be between $0 and $1 million")
-    if not (0 <= financial_goals.existing_debt <= 50000000):
-        raise HTTPException(status_code=400, detail="Existing debt must be between $0 and $50 million")
-    if not (0 <= financial_goals.emergency_fund_months <= 12):
-        raise HTTPException(status_code=400, detail="Emergency fund must be between 0 and 12 months")
-    
-    assessment_sessions[session_id]["financial_goals"] = financial_goals.dict()
-    assessment_sessions[session_id]["status"] = "financial_goals_complete"
-    
-    return {
-        "session_id": session_id,
-        "message": "Financial goals saved successfully",
-        "next_step": "/get-risk-questions"
-    }
-
-@app.get("/get-risk-questions")
-def get_risk_questions():
-    """Get risk tolerance assessment questions"""
-    questions = [
-        {
-            "id": 1,
-            "category": "experience",
-            "question": "How would you describe your investment experience?",
-            "type": "single_choice",
-            "options": [
-                {"value": "none", "text": "No prior investment experience", "score": 1},
-                {"value": "beginner", "text": "Less than 2 years", "score": 2},
-                {"value": "intermediate", "text": "2-10 years of experience", "score": 3},
-                {"value": "expert", "text": "More than 10 years of experience", "score": 4}
-            ]
-        },
-        {
-            "id": 2,
-            "category": "loss_tolerance",
-            "question": "If your investments lost 20% of their value in one year, what would you do?",
-            "type": "single_choice",
-            "options": [
-                {"value": "sell_all", "text": "Sell everything to avoid further losses", "score": 1},
-                {"value": "sell_some", "text": "Sell some investments to limit losses", "score": 2},
-                {"value": "hold", "text": "Hold everything and wait for recovery", "score": 3},
-                {"value": "buy_more", "text": "Buy more at the lower prices", "score": 4}
-            ]
-        },
-        {
-            "id": 3,
-            "category": "volatility_comfort",
-            "question": "What's the maximum loss you could accept in a single year?",
-            "type": "single_choice",
-            "options": [
-                {"value": "5_percent", "text": "5% - I need stability", "score": 1},
-                {"value": "10_percent", "text": "10% - Small fluctuations are OK", "score": 2},
-                {"value": "20_percent", "text": "20% - I can handle moderate swings", "score": 3},
-                {"value": "30_plus", "text": "30%+ - I'm comfortable with high volatility", "score": 4}
-            ]
-        },
-        {
-            "id": 4,
-            "category": "time_pressure",
-            "question": "When do you expect to need this money?",
-            "type": "single_choice",
-            "options": [
-                {"value": "less_2_years", "text": "Less than 2 years", "score": 1},
-                {"value": "2_5_years", "text": "2-5 years", "score": 2},
-                {"value": "5_10_years", "text": "5-10 years", "score": 3},
-                {"value": "more_10_years", "text": "More than 10 years", "score": 4}
-            ]
-        },
-        {
-            "id": 5,
-            "category": "priority",
-            "question": "What's most important to you?",
-            "type": "single_choice",
-            "options": [
-                {"value": "preserve_capital", "text": "Preserving my money (avoiding losses)", "score": 1},
-                {"value": "steady_income", "text": "Generating steady income", "score": 2},
-                {"value": "balanced_growth", "text": "Balanced growth with some income", "score": 3},
-                {"value": "maximize_growth", "text": "Maximizing long-term growth", "score": 4}
-            ]
-        }
-    ]
-    
-    return {
-        "total_questions": len(questions),
-        "questions": questions
-    }
-
-@app.post("/submit-risk-assessment")
-def submit_risk_assessment(session_id: str, risk_responses: List[RiskAssessmentResponse]):
-    """Submit risk tolerance responses"""
-    if session_id not in assessment_sessions:
-        raise HTTPException(status_code=404, detail="Assessment session not found")
-    
-    assessment_sessions[session_id]["risk_responses"] = [r.dict() for r in risk_responses]
-    assessment_sessions[session_id]["status"] = "risk_assessment_complete"
-    
-    return {
-        "session_id": session_id,
-        "message": "Risk assessment completed successfully",
-        "next_step": "/generate-recommendation"
-    }
-
-@app.post("/generate-recommendation")
-def generate_recommendation(session_id: str):
-    """Generate comprehensive investment recommendation"""
-    if session_id not in assessment_sessions:
-        raise HTTPException(status_code=404, detail="Assessment session not found")
-    
-    session = assessment_sessions[session_id]
-    
-    # Validate all data is present
-    if not all([session["demographics"], session["financial_goals"], session["risk_responses"]]):
-        raise HTTPException(status_code=400, detail="Incomplete assessment data")
-    
-    # Calculate risk tolerance from questionnaire
-    total_score = sum([r["score"] for r in session["risk_responses"]])
-    max_possible_score = len(session["risk_responses"]) * 4
-    normalized_score = (total_score / max_possible_score) * 4 + 1
-    calculated_risk_tolerance = max(1, min(5, round(normalized_score)))
-    
-    # Prepare data for ML model
-    ml_input = {
-        "age": session["demographics"]["age"],
-        "income": session["demographics"]["income"],
-        "risk_tolerance": calculated_risk_tolerance,
-        "investment_horizon": session["financial_goals"]["time_horizon"]
-    }
-    
-    # Get ML prediction
-    input_df = pd.DataFrame([ml_input])
-    ml_prediction = model.predict(input_df)[0]
-    
-    # Generate SHAP explanation
-    shap_values = explainer.shap_values(input_df)
-    if isinstance(shap_values, list):
-        predicted_class_idx = int(ml_prediction) - 1
-        if predicted_class_idx < 0 or predicted_class_idx >= len(shap_values):
-            predicted_class_idx = 0
-        shap_vals = shap_values[predicted_class_idx][0]
-    else:
-        shap_vals = shap_values[0]
-    
-    if len(shap_vals.shape) > 1:
-        shap_vals = shap_vals.flatten()
-    
-    feature_names = input_df.columns.tolist()
-    feature_importance = dict(zip(feature_names, shap_vals.tolist()))
-    
-    # Generate portfolio allocation
-    portfolio_allocation = generate_portfolio_allocation(int(ml_prediction), session)
-    
-    # Calculate projections
-    projections = calculate_projections(session, portfolio_allocation)
-    
-    # Create comprehensive recommendation
-    recommendation = {
-        "session_id": session_id,
-        "assessment_summary": {
-            "questionnaire_risk_score": calculated_risk_tolerance,
-            "ml_predicted_risk_score": int(ml_prediction),
-            "final_risk_category": get_risk_category(int(ml_prediction))
-        },
-        "portfolio_recommendation": portfolio_allocation,
-        "projections": projections,
-        "explanation": generate_explanation(session, feature_importance, int(ml_prediction)),
-        "next_steps": generate_next_steps(session),
-        "disclaimer": "This recommendation is for educational purposes only and should not be considered as financial advice."
-    }
-    
-    # Mark session as completed and log the data
-    session["completed"] = True
-    session["recommendation"] = recommendation
-    session["completed_at"] = datetime.now().isoformat()
-    
-    # Log the assessment data
-    log_assessment_data(session)
-    
-    return recommendation
-
-def generate_portfolio_allocation(risk_level: int, session: dict):
-    """Generate portfolio allocation based on risk level and user profile"""
-    base_allocations = {
-        1: {"stocks": 20, "bonds": 70, "cash": 10},
-        2: {"stocks": 40, "bonds": 50, "cash": 10},
-        3: {"stocks": 60, "bonds": 35, "cash": 5},
-        4: {"stocks": 80, "bonds": 20, "cash": 0},
-        5: {"stocks": 90, "bonds": 10, "cash": 0}
-    }
-    
-    allocation = base_allocations[risk_level].copy()
-    
-    # Adjust based on user profile
-    demographics = session["demographics"]
-    financial_goals = session["financial_goals"]
-    
-    # Age adjustment
-    if demographics["age"] > 60:
-        allocation["bonds"] += 10
-        allocation["stocks"] -= 10
-    
-    # Emergency fund adjustment
-    if financial_goals["emergency_fund_months"] < 3:
-        allocation["cash"] += 10
-        allocation["stocks"] -= 10
-    
-    # Ensure allocations sum to 100
-    total = sum(allocation.values())
-    if total != 100:
-        diff = 100 - total
-        allocation["stocks"] += diff
-    
-    return {
-        "allocation": allocation,
-        "recommended_monthly_investment": calculate_recommended_investment(session),
-        "rebalancing_frequency": "quarterly"
-    }
-
-def calculate_projections(session: dict, portfolio_allocation: dict):
-    """Calculate investment projections"""
-    expected_returns = {"stocks": 0.08, "bonds": 0.04, "cash": 0.02}
-    
-    allocation = portfolio_allocation["allocation"]
-    portfolio_return = sum([
-        allocation[asset] / 100 * expected_returns[asset] 
-        for asset in allocation
-    ])
-    
-    financial_goals = session["financial_goals"]
-    current_value = financial_goals["current_savings"]
-    monthly_contribution = portfolio_allocation["recommended_monthly_investment"]
-    years = financial_goals["time_horizon"]
-    
-    # Calculate future value
-    future_value = calculate_future_value(current_value, monthly_contribution, portfolio_return, years)
-    
-    return {
-        "expected_annual_return": f"{portfolio_return:.1%}",
-        "projected_portfolio_value": f"${future_value:,.0f}",
-        "monthly_contribution_needed": f"${monthly_contribution:,.0f}",
-        "goal_achievement": {
-            "target_amount": financial_goals.get("target_amount", 0),
-            "projected_amount": future_value,
-            "likely_to_achieve": future_value >= financial_goals.get("target_amount", 0) if financial_goals.get("target_amount") else True
-        }
-    }
-
-def calculate_recommended_investment(session: dict):
-    """Calculate recommended monthly investment amount"""
-    demographics = session["demographics"]
-    financial_goals = session["financial_goals"]
-    
-    monthly_income = demographics["income"] / 12
-    monthly_surplus = monthly_income - financial_goals["monthly_expenses"]
-    
-    # Recommend 20% of surplus, minimum $100, maximum $2000
-    recommended = max(100, min(2000, monthly_surplus * 0.2))
-    
-    return round(recommended, 0)
-
-def calculate_future_value(present_value, monthly_payment, annual_rate, years):
-    """Calculate future value with compound interest"""
-    monthly_rate = annual_rate / 12
-    months = years * 12
-    
-    # Future value of present amount
-    fv_present = present_value * (1 + annual_rate) ** years
-    
-    # Future value of monthly payments (annuity)
-    if monthly_rate > 0:
-        fv_payments = monthly_payment * (((1 + monthly_rate) ** months - 1) / monthly_rate)
-    else:
-        fv_payments = monthly_payment * months
-    
-    return fv_present + fv_payments
-
-def generate_explanation(session: dict, feature_importance: dict, risk_level: int):
-    """Generate user-friendly explanation"""
-    risk_categories = {
-        1: "Very Conservative", 2: "Conservative", 3: "Moderate",
-        4: "Aggressive", 5: "Very Aggressive"
-    }
-    
-    demographics = session["demographics"]
-    
-    explanation = f"Based on your comprehensive assessment, we recommend a {risk_categories[risk_level]} (Level {risk_level}) investment strategy. "
-    
-    # Add specific reasoning based on user profile
-    if demographics["age"] < 30:
-        explanation += "Your young age gives you a long time horizon to recover from market volatility. "
-    elif demographics["age"] > 55:
-        explanation += "Given your age, we've adjusted your portfolio to be more conservative to protect your wealth. "
-    
-    if risk_level <= 2:
-        explanation += "This conservative approach focuses on capital preservation with steady, predictable returns. "
-    elif risk_level >= 4:
-        explanation += "This aggressive strategy maximizes growth potential while accepting higher volatility. "
-    else:
-        explanation += "This balanced approach provides growth potential while managing risk. "
-    
-    return explanation
-
-def generate_next_steps(session: dict):
-    """Generate actionable next steps"""
-    steps = [
-        "Review and understand your recommended portfolio allocation",
-        "Consider opening investment accounts if you don't have them",
-        "Set up automatic monthly investments to stay consistent",
-        "Review and rebalance your portfolio quarterly"
-    ]
-    
-    financial_goals = session["financial_goals"]
-    if financial_goals["emergency_fund_months"] < 6:
-        steps.insert(1, "Build an emergency fund of 3-6 months of expenses before investing")
-    
-    if financial_goals["existing_debt"] > financial_goals["current_savings"]:
-        steps.insert(1, "Consider paying down high-interest debt before investing")
-    
-    return steps
-
-def get_risk_category(risk_level: int):
-    """Get risk category description"""
-    categories = {
-        1: "Very Conservative", 2: "Conservative", 3: "Moderate",
-        4: "Aggressive", 5: "Very Aggressive"
-    }
-    return categories.get(risk_level, "Moderate")
-
-def log_assessment_data(session: dict):
-    """Log assessment data for analytics"""
-    log_entry = {
-        "session_id": session.get("session_id"),
-        "timestamp": datetime.now().isoformat(),
-        "demographics": session.get("demographics"),
-        "financial_goals": session.get("financial_goals"),
-        "risk_responses": session.get("risk_responses"),
-        "recommendation": session.get("recommendation", {}).get("assessment_summary"),
-        "completed": session.get("completed", False)
-    }
-    
-    assessment_logs.append(log_entry)
-    
-    # Also save to file for persistence
-    log_file = "assessment_logs.jsonl"
-    with open(log_file, "a") as f:
-        f.write(json.dumps(log_entry) + "\n")
-
-@app.get("/get-assessment-logs")
-def get_assessment_logs():
-    """Get all assessment logs (admin endpoint)"""
-    return {
-        "total_assessments": len(assessment_logs),
-        "logs": assessment_logs
-    }
-
-@app.get("/session-status/{session_id}")
-def get_session_status(session_id: str):
-    """Get current session status"""
-    if session_id not in assessment_sessions:
-        raise HTTPException(status_code=404, detail="Session not found")
-    
-    session = assessment_sessions[session_id]
-    return {
-        "session_id": session_id,
-        "status": session["status"],
-        "completed": session.get("completed", False),
-        "created_at": session["created_at"]
-    }
-
-# Root endpoint
+# API endpoint'leri
 @app.get("/")
 def root():
     return {
-        "message": "Robo-Advisor Pre-Screening Tool API",
-        "available_endpoints": [
-            "/start-assessment",
-            "/submit-demographics", 
-            "/submit-financial-goals",
-            "/get-risk-questions",
-            "/submit-risk-assessment",
-            "/generate-recommendation"
+        "message": "Bireysel Yatırım Tercihi Karar Destek Sistemi API",
+        "description": "AHP ve TOPSIS yöntemleri ile yatırım araçları sıralaması",
+        "endpoints": [
+            "/start-session",
+            "/get-criteria",
+            "/get-investment-types",
+            "/calculate-ahp",
+            "/calculate-topsis",
+            "/analyze-scenarios",
+            "/get-investment-details"
         ],
-        "legacy_endpoints": ["/predict", "/explain"],
         "docs": "/docs"
     }
+
+@app.post("/start-session")
+def start_session():
+    """Yeni bir karar oturumu başlat"""
+    session_id = str(uuid.uuid4())
+    
+    sessions[session_id] = {
+        "session_id": session_id,
+        "created_at": datetime.now().isoformat(),
+        "preferences": None,
+        "ahp_weights": None,
+        "topsis_results": None,
+        "scenario_analysis": None
+    }
+    
+    return {
+        "session_id": session_id,
+        "message": "Oturum başlatıldı",
+        "next_step": "Tercihlerinizi gönderin: /submit-preferences"
+    }
+
+@app.post("/submit-preferences")
+def submit_preferences(session_id: str, preferences: UserPreferences):
+    """Kullanıcı tercihlerini kaydet"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    sessions[session_id]["preferences"] = preferences.dict()
+    
+    return {
+        "session_id": session_id,
+        "message": "Tercihler kaydedildi",
+        "next_step": "AHP analizi yapın: /calculate-ahp"
+    }
+
+@app.get("/get-criteria")
+def get_criteria():
+    """Değerlendirme kriterlerini getir"""
+    criteria = [{"name": c.value, "description": get_criterion_description(c)} 
+                for c in dss.criteria]
+    
+    return {
+        "criteria": criteria,
+        "ahp_scale": {
+            "1": "Eşit önem",
+            "3": "Biraz daha önemli",
+            "5": "Çok daha önemli",
+            "7": "Çok çok daha önemli",
+            "9": "Son derece önemli",
+            "reciprocals": "Ters değerler (1/3, 1/5, vb.)"
+        }
+    }
+
+def get_criterion_description(criterion: Criterion) -> str:
+    """Kriter açıklaması"""
+    descriptions = {
+        Criterion.RISK: "Yatırımın kaybetme olasılığı ve volatilitesi",
+        Criterion.GETIRI: "Yatırımdan beklenen getiri oranı",
+        Criterion.LIKIDITE: "Yatırımın nakde çevrilebilme kolaylığı",
+        Criterion.VADE: "Yatırımın vade süresi ve esnekliği"
+    }
+    return descriptions.get(criterion, "")
+
+@app.get("/get-investment-types")
+def get_investment_types():
+    """Yatırım araçlarını getir"""
+    investment_types = []
+    for inv_type in dss.investment_types:
+        investment_types.append({
+            "id": inv_type.value,
+            "name": get_investment_name(inv_type),
+            "category": get_investment_category(inv_type)
+        })
+    
+    return {"investment_types": investment_types}
+
+def get_investment_name(inv_type: InvestmentType) -> str:
+    """Yatırım aracı Türkçe adı"""
+    names = {
+        InvestmentType.MEVDUAT: "Mevduat",
+        InvestmentType.DOVIZ: "Döviz",
+        InvestmentType.ALTIN: "Altın",
+        InvestmentType.HISSESENET: "Hisse Senedi",
+        InvestmentType.TAHVIL: "Tahvil",
+        InvestmentType.FON: "Yatırım Fonu"
+    }
+    return names.get(inv_type, inv_type.value)
+
+def get_investment_category(inv_type: InvestmentType) -> str:
+    """Yatırım aracı kategorisi"""
+    categories = {
+        InvestmentType.MEVDUAT: "garantili",
+        InvestmentType.DOVIZ: "döviz",
+        InvestmentType.ALTIN: "değerli maden",
+        InvestmentType.HISSESENET: "sermaye piyasası",
+        InvestmentType.TAHVIL: "sabit getirili",
+        InvestmentType.FON: "profesyonel"
+    }
+    return categories.get(inv_type, "diğer")
+
+@app.post("/calculate-ahp")
+def calculate_ahp(session_id: str, comparisons: Optional[List[AHPComparison]] = None):
+    """AHP analizi yap ve kriter ağırlıklarını hesapla"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    if comparisons:
+        # Özel karşılaştırma matrisi oluştur
+        ahp_matrix = create_custom_ahp_matrix(comparisons)
+        ahp_result = dss.calculate_ahp_weights(ahp_matrix)
+    else:
+        # Varsayılan matrisi kullan
+        ahp_result = dss.calculate_ahp_weights()
+    
+    sessions[session_id]["ahp_weights"] = ahp_result
+    
+    return {
+        "session_id": session_id,
+        "ahp_result": ahp_result,
+        "next_step": "TOPSIS analizi yapın: /calculate-topsis"
+    }
+
+def create_custom_ahp_matrix(comparisons: List[AHPComparison]) -> np.ndarray:
+    """Özel AHP karşılaştırma matrisi oluştur"""
+    n = len(dss.criteria)
+    matrix = np.ones((n, n))
+    
+    # Kriter isimlerinden indekslere eşleme
+    criterion_to_index = {c.value: i for i, c in enumerate(dss.criteria)}
+    
+    for comp in comparisons:
+        i = criterion_to_index.get(comp.criterion1)
+        j = criterion_to_index.get(comp.criterion2)
+        
+        if i is not None and j is not None:
+            matrix[i, j] = comp.value
+            matrix[j, i] = 1 / comp.value
+    
+    return matrix
+
+@app.post("/calculate-topsis")
+def calculate_topsis(session_id: str, scenario: str = "normal"):
+    """TOPSIS analizi yap ve yatırım araçlarını sırala"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    session = sessions[session_id]
+    
+    if "ahp_weights" not in session:
+        raise HTTPException(status_code=400, detail="Önce AHP analizi yapmalısınız")
+    
+    # Kullanıcı tercihlerine göre senaryoyu belirle
+    preferences = session.get("preferences", {})
+    if preferences.get("risk_tolerance", 3) == 1:  # Çok düşük risk toleransı
+        scenario = "guvenli"
+    elif preferences.get("return_expectation", 3) == 5:  # Çok yüksek getiri beklentisi
+        scenario = "getiri_odakli"
+    
+    # TOPSIS analizi
+    weights = session["ahp_weights"]["weights"]
+    topsis_results = dss.calculate_topsis(weights, scenario)
+    
+    sessions[session_id]["topsis_results"] = {
+        "scenario": scenario,
+        "results": topsis_results
+    }
+    
+    return {
+        "session_id": session_id,
+        "scenario": scenario,
+        "topsis_results": topsis_results,
+        "next_step": "Senaryo analizi yapın: /analyze-scenarios"
+    }
+
+@app.get("/analyze-scenarios")
+def analyze_scenarios(session_id: str):
+    """Farklı senaryoları analiz et"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    session = sessions[session_id]
+    
+    if "ahp_weights" not in session:
+        raise HTTPException(status_code=400, detail="Önce AHP analizi yapmalısınız")
+    
+    weights = session["ahp_weights"]["weights"]
+    scenario_results = dss.analyze_scenarios(weights)
+    
+    sessions[session_id]["scenario_analysis"] = scenario_results
+    
+    return {
+        "session_id": session_id,
+        "scenario_analysis": scenario_results,
+        "interpretation": get_scenario_interpretation()
+    }
+
+def get_scenario_interpretation() -> Dict[str, str]:
+    """Senaryo yorumlamaları"""
+    return {
+        "normal": "Tüm kriterler dengeli değerlendirildi",
+        "risk_onemsiz": "Risk faktörü önemsiz kabul edildi",
+        "getiri_odakli": "Getiri maksimizasyonu odaklı",
+        "guvenli": "Güvenlik ve risk minimizasyonu odaklı"
+    }
+
+@app.get("/get-investment-details/{investment_type}")
+def get_investment_details(investment_type: str):
+    """Yatırım aracı detaylarını getir"""
+    try:
+        inv_type = InvestmentType(investment_type)
+        details = dss.get_investment_details()
+        
+        if inv_type.value not in details:
+            raise HTTPException(status_code=404, detail="Yatırım aracı bulunamadı")
+        
+        return {
+            "investment_type": inv_type.value,
+            "details": details[inv_type.value]
+        }
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Geçersiz yatırım aracı türü")
+
+@app.get("/get-recommendation/{session_id}")
+def get_recommendation(session_id: str):
+    """Tam kapsamlı yatırım önerisi getir"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    session = sessions[session_id]
+    
+    if "topsis_results" not in session:
+        raise HTTPException(status_code=400, detail="Önce TOPSIS analizi yapmalısınız")
+    
+    topsis_results = session["topsis_results"]["results"]
+    preferences = session.get("preferences", {})
+    scenario = session["topsis_results"]["scenario"]
+    
+    # En iyi 3 yatırım aracı
+    top_investments = topsis_results[:3]
+    
+    # Kişiselleştirilmiş öneri oluştur
+    recommendation = create_personalized_recommendation(
+        top_investments, preferences, scenario
+    )
+    
+    return {
+        "session_id": session_id,
+        "scenario": scenario,
+        "recommendation": recommendation,
+        "top_investments": top_investments,
+        "all_results": topsis_results
+    }
+
+def create_personalized_recommendation(top_investments: List[Dict], 
+                                      preferences: Dict, 
+                                      scenario: str) -> Dict:
+    """Kişiselleştirilmiş yatırım önerisi oluştur"""
+    
+    # Senaryoya göre başlık
+    scenario_titles = {
+        "normal": "Dengeli Yatırım Önerisi",
+        "risk_onemsiz": "Risk Odaklı Olmayan Öneri",
+        "getiri_odakli": "Getiri Odaklı Öneri",
+        "guvenli": "Güvenli Yatırım Önerisi"
+    }
+    
+    title = scenario_titles.get(scenario, "Yatırım Önerisi")
+    
+    # Risk toleransına göre yorum
+    risk_tolerance = preferences.get("risk_tolerance", 3)
+    if risk_tolerance <= 2:
+        risk_comment = "Düşük risk toleransınız göz önüne alındığında, güvenli yatırım araçları önerilmektedir."
+    elif risk_tolerance >= 4:
+        risk_comment = "Yüksek risk toleransınız göz önüne alındığında, getirisi yüksek yatırım araçları önerilmektedir."
+    else:
+        risk_comment = "Orta risk toleransınız göz önüne alındığında, dengeli yatırım araçları önerilmektedir."
+    
+    # Yatırım vadesine göre yorum
+    horizon = preferences.get("investment_horizon", 5)
+    if horizon <= 3:
+        horizon_comment = "Kısa vadeli yatırım hedefiniz için likiditesi yüksek araçlar önerilmektedir."
+    elif horizon >= 10:
+        horizon_comment = "Uzun vadeli yatırım hedefiniz için getirisi yüksek araçlar önerilmektedir."
+    else:
+        horizon_comment = "Orta vadeli yatırım hedefiniz için dengeli araçlar önerilmektedir."
+    
+    # Öneriler
+    recommendations = []
+    for i, inv in enumerate(top_investments):
+        inv_type = InvestmentType(inv["investment_type"])
+        recommendations.append({
+            "rank": i + 1,
+            "investment": get_investment_name(inv_type),
+            "score": inv["score"],
+            "reason": get_investment_reason(inv_type, scenario)
+        })
+    
+    return {
+        "title": title,
+        "risk_assessment": risk_comment,
+        "horizon_assessment": horizon_comment,
+        "scenario_explanation": get_scenario_explanation(scenario),
+        "recommendations": recommendations,
+        "next_steps": [
+            "Önerilen yatırım araçlarını detaylı inceleyin",
+            "Risk-getiri dengesini gözden geçirin",
+            "Yatırım stratejinizi oluşturun",
+            "Uzman danışmanlık almayı düşünün"
+        ],
+        "disclaimer": "Bu öneriler bilgilendirme amaçlıdır. Yatırım kararlarınızı vermeden önce uzman danışmanlık alınız."
+    }
+
+def get_investment_reason(inv_type: InvestmentType, scenario: str) -> str:
+    """Yatırım aracı öneri nedeni"""
+    reasons = {
+        InvestmentType.MEVDUAT: "Düşük risk ve yüksek likidite",
+        InvestmentType.DOVIZ: "Enflasyona karşı koruma ve küresel likidite",
+        InvestmentType.ALTIN: "Güvenli liman ve değer saklama",
+        InvestmentType.HISSESENET: "Yüksek getiri potansiyeli",
+        InvestmentType.TAHVIL: "Düzenli gelir ve göreceli güvenlik",
+        InvestmentType.FON: "Profesyonel yönetim ve diversifikasyon"
+    }
+    
+    base_reason = reasons.get(inv_type, "")
+    
+    if scenario == "getiri_odakli":
+        return f"{base_reason} - Getiri odaklı senaryo için uygun"
+    elif scenario == "guvenli":
+        return f"{base_reason} - Güvenlik odaklı senaryo için uygun"
+    else:
+        return base_reason
+
+def get_scenario_explanation(scenario: str) -> str:
+    """Senaryo açıklaması"""
+    explanations = {
+        "normal": "Tüm kriterler dengeli bir şekilde değerlendirilmiştir.",
+        "risk_onemsiz": "Risk faktörü düşük öneme sahip kabul edilmiştir.",
+        "getiri_odakli": "Getiri maksimizasyonu önceliklendirilmiştir.",
+        "guvenli": "Risk minimizasyonu ve güvenlik önceliklendirilmiştir."
+    }
+    return explanations.get(scenario, "")
+
+@app.get("/session-status/{session_id}")
+def get_session_status(session_id: str):
+    """Oturum durumunu getir"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    session = sessions[session_id]
+    
+    return {
+        "session_id": session_id,
+        "status": {
+            "preferences_set": session["preferences"] is not None,
+            "ahp_completed": session["ahp_weights"] is not None,
+            "topsis_completed": session["topsis_results"] is not None,
+            "scenarios_analyzed": session["scenario_analysis"] is not None
+        },
+        "created_at": session["created_at"]
+    }
+
+@app.get("/export-results/{session_id}")
+def export_results(session_id: str):
+    """Sonuçları JSON formatında dışa aktar"""
+    if session_id not in sessions:
+        raise HTTPException(status_code=404, detail="Oturum bulunamadı")
+    
+    session = sessions[session_id]
+    
+    export_data = {
+        "session_id": session_id,
+        "exported_at": datetime.now().isoformat(),
+        "preferences": session.get("preferences"),
+        "ahp_weights": session.get("ahp_weights"),
+        "topsis_results": session.get("topsis_results"),
+        "scenario_analysis": session.get("scenario_analysis"),
+        "recommendation": None
+    }
+    
+    # Öneri varsa ekle
+    if session.get("topsis_results"):
+        try:
+            recommendation = get_recommendation(session_id)
+            export_data["recommendation"] = recommendation
+        except:
+            pass
+    
+    return export_data
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))

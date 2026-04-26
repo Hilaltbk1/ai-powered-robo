@@ -7,3 +7,5 @@ pandas
 shap
 pydantic
 numpy
+pymcdm  # AHP ve TOPSIS için
+matplotlib  # Görselleştirme için

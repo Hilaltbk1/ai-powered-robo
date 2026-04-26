@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bireysel Yatırım Tercihi Karar Destek Sistemi</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #2c3e50 0%, #3498db 100%);
+            color: white;
+            padding: 40px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            font-size: 1.1rem;
+            opacity: 0.9;
+        }
+        
+        .content {
+            padding: 40px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 40px;
+        }
+        
+        .section {
+            background: #f8f9fa;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+        
+        .section h2 {
+            color: #2c3e50;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 3px solid #3498db;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #34495e;
+        }
+        
+        input, select, button {
+            width: 100%;
+            padding: 12px 15px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: all 0.3s;
+        }
+        
+        input:focus, select:focus {
+            border-color: #3498db;
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.2);
+        }
+        
+        button {
+            background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+            margin-top: 10px;
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 7px 14px rgba(52, 152, 219, 0.3);
+        }
+        
+        button:disabled {
+            background: #95a5a6;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+        
+        .slider-container {
+            position: relative;
+            padding: 20px 0;
+        }
+        
+        .slider-value {
+            position: absolute;
+            top: -10px;
+            right: 0;
+            background: #3498db;
+            color: white;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-weight: bold;
+        }
+        
+        .results {
+            grid-column: 1 / -1;
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            margin-top: 20px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+        
+        .investment-card {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 15px;
+            border-left: 5px solid #3498db;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.1);
+            transition: transform 0.3s;
+        }
+        
+        .investment-card:hover {
+            transform: translateX(10px);
+        }
+        
+        .investment-rank {
+            display: inline-block;
+            background: #3498db;
+            color: white;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            text-align: center;
+            line-height: 30px;
+            font-weight: bold;
+            margin-right: 15px;
+        }
+        
+        .investment-name {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #2c3e50;
+        }
+        
+        .investment-score {
+            float: right;
+            background: #2ecc71;
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: bold;
+        }
+        
+        .investment-details {
+            margin-top: 10px;
+            color: #7f8c8d;
+            font-size: 0.9rem;
+        }
+        
+        .scenario-tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .scenario-tab {
+            flex: 1;
+            padding: 12px;
+            text-align: center;
+            background: #ecf0f1;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .scenario-tab.active {
+            background: #3498db;
+            color: white;
+        }
+        
+        .progress-bar {
+            height: 10px;
+            background: #ecf0f1;
+            border-radius: 5px;
+            margin: 20px 0;
+            overflow: hidden;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #2ecc71, #3498db);
+            width: 0%;
+            transition: width 0.5s ease-in-out;
+        }
+        
+        .step-indicator {
+            display: flex;
+            justify-content: space-between;
+            margin: 30px 0;
+        }
+        
+        .step {
+            text-align: center;
+            flex: 1;
+            position: relative;
+        }
+        
+        .step-number {
+            width: 40px;
+            height: 40px;
+            background: #ecf0f1;
+            border-radius: 50%;
+            line-height: 40px;
+            margin: 0 auto 10px;
+            font-weight: bold;
+            color: #7f8c8d;
+        }
+        
+        .step.active .step-number {
+            background: #3498db;
+            color: white;
+        }
+        
+        .step.completed .step-number {
+            background: #2ecc71;
+            color: white;
+        }
+        
+        .step::after {
+            content: '';
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            width: 100%;
+            height: 2px;
+            background: #ecf0f1;
+            z-index: -1;
+        }
+        
+        .step:last-child::after {
+            display: none;
+        }
+        
+        .loading {
+            text-align: center;
+            padding: 40px;
+        }
+        
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        @media (max-width: 768px) {
+            .content {
+                grid-template-columns: 1fr;
+            }
+            
+            .header {
+                padding: 20px;
+            }
+            
+            .header h1 {
+                font-size: 1.8rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Bireysel Yatırım Tercihi Karar Destek Sistemi</h1>
+            <p>AHP ve TOPSIS yöntemleri ile akıllı yatırım kararları</p>
+        </div>
+        
+        <div class="step-indicator">
+            <div class="step active" id="step1">
+                <div class="step-number">1</div>
+                <div>Tercihler</div>
+            </div>
+            <div class="step" id="step2">
+                <div class="step-number">2</div>
+                <div>AHP Analizi</div>
+            </div>
+            <div class="step" id="step3">
+                <div class="step-number">3</div>
+                <div>TOPSIS Sıralama</div>
+            </div>
+            <div class="step" id="step4">
+                <div class="step-number">4</div>
+                <div>Sonuçlar</div>
+            </div>
+        </div>
+        
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill"></div>
+        </div>
+        
+        <div class="content">
+            <!-- Tercihler Bölümü -->
+            <div class="section" id="preferencesSection">
+                <h2>Yatırım Tercihleriniz</h2>
+                
+                <div class="form-group">
+                    <label for="riskTolerance">Risk Toleransınız (1: Çok Düşük - 5: Çok Yüksek)</label>
+                    <div class="slider-container">
+                        <input type="range" id="riskTolerance" min="1" max="5" value="3" class="slider">
+                        <div class="slider-value" id="riskValue">3</div>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="investmentHorizon">Yatırım Vadeniz (Yıl)</label>
+                    <div class="slider-container">
+                        <input type="range" id="investmentHorizon" min="1" max="30" value="5" class="slider">
+                        <div class="slider-value" id="horizonValue">5 yıl</div>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="liquidityNeed">Likidite İhtiyacınız (1: Çok Düşük - 5: Çok Yüksek)</label>
+                    <div class="slider-container">
+                        <input type="range" id="liquidityNeed" min="1" max="5" value="3" class="slider">
+                        <div class="slider-value" id="liquidityValue">3</div>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="returnExpectation">Getiri Beklentiniz (1: Çok Düşük - 5: Çok Yüksek)</label>
+                    <div class="slider-container">
+                        <input type="range" id="returnExpectation" min="1" max="5" value="3" class="slider">
+                        <div class="slider-value" id="returnValue">3</div>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="scenario">Analiz Senaryosu</label>
+                    <select id="scenario">
+                        <option value="normal">Normal (Tüm Kriterler Dengeli)</option>
+                        <option value="risk_onemsiz">Risk Önemsiz</option>
+                        <option value="getiri_odakli">Getiri Odaklı</option>
+                        <option value="guvenli">Güvenli Yatırım</option>
+                    </select>
+                </div>
+                
+                <button id="startAnalysis" onclick="startAnalysis()">Analizi Başlat</button>
+            </div>
+            
+            <!-- AHP Analizi Bölümü -->
+            <div class="section" id="ahpSection" style="display: none;">
+                <h2>AHP - Kriter Ağırlıklandırma</h2>
+                <p>AHP (Analytic Hierarchy Process) yöntemi ile kriterlerin göreceli önemini belirleyin.</p>
+                
+                <div id="ahpMatrix"></div>
+                
+                <div id="ahpResults" style="display: none;">
+                    <h3>Hesaplanan Ağırlıklar</h3>
+                    <div id="weightsDisplay"></div>
+                    <div id="consistencyInfo"></div>
+                </div>
+                
+                <button id="calculateAHP" onclick="calculateAHP()" style="display: none;">AHP Hesapla</button>
+                <button id="nextToTOPSIS" onclick="nextToTOPSIS()" style="display: none;">TOPSIS Analizine Geç</button>
+            </div>
+            
+            <!-- TOPSIS Sonuçları Bölümü -->
+            <div class="section" id="topsisSection" style="display: none;">
+                <h2>TOPSIS - Yatırım Araçları Sıralaması</h2>
+                <p>TOPSIS (Technique for Order Preference by Similarity to Ideal Solution) yöntemi ile yatırım araçlarını sıralayın.</p>
+                
+                <div class="scenario-tabs" id="scenarioTabs"></div>
+                
+                <div id="topsisResults"></div>
+                
+                <button id="viewDetails" onclick="viewInvestmentDetails()" style="display: none;">Detaylı Bilgi</button>
+                <button id="restartAnalysis" onclick="restartAnalysis()">Yeni Analiz</button>
+            </div>
+        </div>
+        
+        <!-- Sonuçlar Bölümü -->
+        <div class="results" id="resultsSection" style="display: none;">
+            <h2>Yatırım Önerileri</h2>
+            <div id="recommendations"></div>
+            
+            <div style="margin-top: 30px; padding: 20px; background: #f8f9fa; border-radius: 10px;">
+                <h3>Sonraki Adımlar</h3>
+                <ul id="nextSteps" style="margin-left: 20px; margin-top: 10px;"></ul>
+            </div>
+            
+            <div style="margin-top: 20px; font-size: 0.9rem; color: #7f8c8d; text-align: center;">
+                <p><strong>Önemli Not:</strong> Bu öneriler bilgilendirme amaçlıdır. Yatırım kararlarınızı vermeden önce uzman danışmanlık alınız.</p>
+            </div>
+        </div>
+        
+        <!-- Yükleniyor Göstergesi -->
+        <div class="loading" id="loading" style="display: none;">
+            <div class="spinner"></div>
+            <p>Analiz yapılıyor...</p>
+        </div>
+    </div>
+
+    <script>
+        // API URL'si - localhost için
+        const API_URL = 'http://localhost:8000';
+        
+        // Oturum ID'si
+        let sessionId = null;
+        let currentStep = 1;
+        
+        // Slider değerlerini güncelle
+        function initializeSliders() {
+            document.querySelectorAll('.slider').forEach(slider => {
+                slider.addEventListener('input', function() {
+                    const valueId = this.id + 'Value';
+                    const valueElement = document.getElementById(valueId);
+                    
+                    if (valueElement) {
+                        if (this.id === 'investmentHorizon') {
+                            valueElement.textContent = this.value + ' yıl';
+                        } else {
+                            valueElement.textContent = this.value;
+                        }
+                    }
+                });
+                
+                // Başlangıç değerlerini ayarla
+                const valueId = slider.id + 'Value';
+                const valueElement = document.getElementById(valueId);
+                if (valueElement) {
+                    if (slider.id === 'investmentHorizon') {
+                        valueElement.textContent = slider.value + ' yıl';
+                    } else {
+                        valueElement.textContent = slider.value;
+                    }
+                }
+            });
+        }
+        
+        // İlerleme çubuğunu güncelle
+        function updateProgress() {
+            const progress = (currentStep / 4) * 100;
+            document.getElementById('progressFill').style.width = progress + '%';
+            
+            // Adım göstergelerini güncelle
+            for (let i = 1; i <= 4; i++) {
+                const step = document.getElementById('step' + i);
+                if (i < currentStep) {
+                    step.className = 'step completed';
+                } else if (i === currentStep) {
+                    step.className = 'step active';
+                } else {
+                    step.className = 'step';
+                }
+            }
+        }
+        
+        // Analizi başlat
+        async function startAnalysis() {
+            showLoading();
+            
+            try {
+                // API kontrolü
+                if (!API_URL) {
+                    throw new Error('API URL tanımlı değil. Lütfen API sunucusunun çalıştığından emin olun.');
+                }
+                
+                // Yeni oturum başlat
+                const response = await fetch(`${API_URL}/start-session`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    mode: 'cors'
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`API hatası: ${response.status} ${response.statusText}`);
+                }
+                
+                const data = await response.json();
+                sessionId = data.session_id;
+                
+                // Tercihleri gönder
+                const preferences = {
+                    risk_tolerance: parseInt(document.getElementById('riskTolerance').value),
+                    investment_horizon: parseInt(document.getElementById('investmentHorizon').value),
+                    liquidity_need: parseInt(document.getElementById('liquidityNeed').value),
+                    return_expectation: parseInt(document.getElementById('returnExpectation').value),
+                    scenario: document.getElementById('scenario').value
+                };
+                
+                const prefResponse = await fetch(`${API_URL}/submit-preferences?session_id=${sessionId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    mode: 'cors',
+                    body: JSON.stringify(preferences)
+                });
+                
+                if (!prefResponse.ok) {
+                    throw new Error(`Tercihler kaydedilemedi: ${prefResponse.status}`);
+                }
+                
+                // AHP bölümüne geç
+                document.getElementById('preferencesSection').style.display = 'none';
+                document.getElementById('ahpSection').style.display = 'block';
+                document.getElementById('calculateAHP').style.display = 'block';
+                
+                currentStep = 2;
+                updateProgress();
+                
+                // AHP matrisini oluştur
+                createAHPMatrix();
+                
+            } catch (error) {
+                alert('Hata oluştu: ' + error.message + '\n\nAPI sunucusunun çalıştığından emin olun:\n1. python app.py\n2. http://localhost:8000 adresinde');
+                hideLoading();
+                restartAnalysis();
+            }
+        }
+        
+        // AHP matrisi oluştur
+        function createAHPMatrix() {
+            const criteria = ['Risk', 'Getiri', 'Likidite', 'Vade'];
+            const ahpMatrixDiv = document.getElementById('ahpMatrix');
+            ahpMatrixDiv.innerHTML = '';
+            
+            let html = '<table style="width: 100%; border-collapse: collapse;">';
+            html += '<tr><th>Kriter</th>';
+            
+            for (let i = 0; i < criteria.length; i++) {
+                html += `<th>${criteria[i]}</th>`;
+            }
+            html += '</tr>';
+            
+            for (let i = 0; i < criteria.length; i++) {
+                html += `<tr><td><strong>${criteria[i]}</strong></td>`;
+                
+                for (let j = 0; j < criteria.length; j++) {
+                    if (i === j) {
+                        html += '<td><input type="number" value="1" disabled style="width: 60px; text-align: center; background: #f0f0f0;"></td>';
+                    } else if (i < j) {
+                        html += `<td>
+                            <select id="ahp_${i}_${j}" style="width: 100px;">
+                                <option value="1">1 - Eşit</option>
+                                <option value="3">3 - Biraz önemli</option>
+                                <option value="5" selected>5 - Çok önemli</option>
+                                <option value="7">7 - Çok çok önemli</option>
+                                <option value="9">9 - Son derece önemli</option>
+                            </select>
+                        </td>`;
+                    } else {
+                        html += '<td></td>';
+                    }
+                }
+                html += '</tr>';
+            }
+            
+            html += '</table>';
+            ahpMatrixDiv.innerHTML = html;
+        }
+        
+        // AHP hesapla
+        async function calculateAHP() {
+            showLoading();
+            
+            try {
+                // AHP karşılaştırmalarını topla
+                const comparisons = [];
+                const criteria = ['risk', 'getiri', 'likidite', 'vade'];
+                
+                for (let i = 0; i < 4; i++) {
+                    for (let j = i + 1; j < 4; j++) {
+                        const selectId = `ahp_${i}_${j}`;
+                        const selectElement = document.getElementById(selectId);
+                        
+                        if (selectElement) {
+                            comparisons.push({
+                                criterion1: criteria[i],
+                                criterion2: criteria[j],
+                                value: parseFloat(selectElement.value)
+                            });
+                        }
+                    }
+                }
+                
+                // AHP analizini yap
+                const response = await fetch(`${API_URL}/calculate-ahp?session_id=${sessionId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(comparisons)
+                });
+                
+                const data = await response.json();
+                
+                // Sonuçları göster
+                displayAHPResults(data.ahp_result);
+                
+                document.getElementById('ahpResults').style.display = 'block';
+                document.getElementById('calculateAHP').style.display = 'none';
+                document.getElementById('nextToTOPSIS').style.display = 'block';
+                
+            } catch (error) {
+                alert('AHP hesaplama hatası: ' + error.message);
+            } finally {
+                hideLoading();
+            }
+        }
+        
+        // AHP sonuçlarını göster
+        function displayAHPResults(ahpResult) {
+            const weightsDisplay = document.getElementById('weightsDisplay');
+            const consistencyInfo = document.getElementById('consistencyInfo');
+            
+            let weightsHtml = '<div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;">';
+            
+            for (const [criterion, weight] of Object.entries(ahpResult.weights)) {
+                const percentage = (weight * 100).toFixed(1);
+                weightsHtml += `
+                    <div style="background: #f8f9fa; padding: 15px; border-radius: 8px;">
+                        <div style="font-weight: bold; margin-bottom: 5px;">${criterion}</div>
+                        <div style="display: flex; align-items: center;">
+                            <div style="flex: 1; height: 10px; background: #ecf0f1; border-radius: 5px; overflow: hidden;">
+                                <div style="height: 100%; width: ${percentage}%; background: #3498db;"></div>
+                            </div>
+                            <div style="margin-left: 10px; font-weight: bold;">${percentage}%</div>
+                        </div>
+                    </div>
+                `;
+            }
+            
+            weightsHtml += '</div>';
+            weightsDisplay.innerHTML = weightsHtml;
+            
+            const isConsistent = ahpResult.is_consistent;
+            const cr = ahpResult.consistency_ratio.toFixed(3);
+            
+            consistencyInfo.innerHTML = `
+                <div style="margin-top: 20px; padding: 15px; background: ${isConsistent ? '#d4edda' : '#f8d7da'}; 
+                          color: ${isConsistent ? '#155724' : '#721c24'}; border-radius: 8px;">
+                    <strong>Tutarlılık Oranı:</strong> ${cr}<br>
+                    <strong>Durum:</strong> ${isConsistent ? '✅ Tutarlı (CR < 0.1)' : '⚠️ Tutarsız (CR ≥ 0.1)'}
+                </div>
+            `;
+        }
+        
+        // TOPSIS analizine geç
+        async function nextToTOPSIS() {
+            showLoading();
+            
+            try {
+                // Senaryoyu al
+                const scenario = document.getElementById('scenario').value;
+                
+                // TOPSIS analizini yap
+                const response = await fetch(`${API_URL}/calculate-topsis?session_id=${sessionId}&scenario=${scenario}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                const data = await response.json();
+                
+                // Bölümleri güncelle
+                document.getElementById('ahpSection').style.display = 'none';
+                document.getElementById('topsisSection').style.display = 'block';
+                document.getElementById('viewDetails').style.display = 'block';
+                
+                currentStep = 3;
+                updateProgress();
+                
+                // Senaryo sekmelerini oluştur
+                createScenarioTabs();
+                
+                // TOPSIS sonuçlarını göster
+                displayTOPSISResults(data.topsis_results, scenario);
+                
+                // Önerileri al
+                await getRecommendations();
+                
+            } catch (error) {
+                alert('TOPSIS analizi hatası: ' + error.message);
+            } finally {
+                hideLoading();
+            }
+        }
+        
+        // Senaryo sekmelerini oluştur
+        function createScenarioTabs() {
+            const scenarios = [
+                {id: 'normal', name: 'Normal'},
+                {id: 'risk_onemsiz', name: 'Risk Önemsiz'},
+                {id: 'getiri_odakli', name: 'Getiri Odaklı'},
+                {id: 'guvenli', name: 'Güvenli'}
+            ];
+            
+            const tabsDiv = document.getElementById('scenarioTabs');
+            tabsDiv.innerHTML = '';
+            
+            scenarios.forEach(scenario => {
+                const button = document.createElement('button');
+                button.className = 'scenario-tab';
+                button.textContent = scenario.name;
+                button.dataset.scenario = scenario.id;
+                
+                if (scenario.id === document.getElementById('scenario').value) {
+                    button.classList.add('active');
+                }
+                
+                button.onclick = () => switchScenario(scenario.id);
+                tabsDiv.appendChild(button);
+            });
+        }
+        
+        // Senaryo değiştir
+        async function switchScenario(scenario) {
+            showLoading();
+            
+            try {
+                // Senaryo sekmelerini güncelle
+                document.querySelectorAll('.scenario-tab').forEach(tab => {
+                    tab.classList.remove('active');
+                    if (tab.dataset.scenario === scenario) {
+                        tab.classList.add('active');
+                    }
+                });
+                
+                // Yeni senaryo için TOPSIS analizi
+                const response = await fetch(`${API_URL}/calculate-topsis?session_id=${sessionId}&scenario=${scenario}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                const data = await response.json();
+                
+                // Sonuçları göster
+                displayTOPSISResults(data.topsis_results, scenario);
+                
+            } catch (error) {
+                alert('Senaryo değiştirme hatası: ' + error.message);
+            } finally {
+                hideLoading();
+            }
+        }
+        
+        // TOPSIS sonuçlarını göster
+        function displayTOPSISResults(results, scenario) {
+            const topsisResultsDiv = document.getElementById('topsisResults');
+            
+            let html = `<h3>${getScenarioName(scenario)} Senaryosu - Sıralama</h3>`;
+            
+            results.forEach((investment, index) => {
+                const scorePercent = (investment.score * 100).toFixed(1);
+                
+                html += `
+                    <div class="investment-card">
+                        <div>
+                            <span class="investment-rank">${investment.rank}</span>
+                            <span class="investment-name">${getInvestmentName(investment.investment_type)}</span>
+                            <span class="investment-score">${scorePercent} puan</span>
+                        </div>
+                        <div class="investment-details">
+                            Risk: ${investment.details.risk.toFixed(1)} | 
+                            Getiri: ${investment.details.getiri.toFixed(1)} | 
+                            Likidite: ${investment.details.likidite.toFixed(1)} | 
+                            Vade: ${investment.details.vade.toFixed(1)}
+                        </div>
+                    </div>
+                `;
+            });
+            
+            topsisResultsDiv.innerHTML = html;
+        }
+        
+        // Senaryo adını getir
+        function getScenarioName(scenarioId) {
+            const scenarios = {
+                'normal': 'Normal',
+                'risk_onemsiz': 'Risk Önemsiz',
+                'getiri_odakli': 'Getiri Odaklı',
+                'guvenli': 'Güvenli'
+            };
+            return scenarios[scenarioId] || scenarioId;
+        }
+        
+        // Yatırım aracı adını getir
+        function getInvestmentName(investmentType) {
+            const names = {
+                'mevduat': 'Mevduat',
+                'döviz': 'Döviz',
+                'altın': 'Altın',
+                'hisse senedi': 'Hisse Senedi',
+                'tahvil': 'Tahvil',
+                'yatırım fonu': 'Yatırım Fonu'
+            };
+            return names[investmentType] || investmentType;
+        }
+        
+        // Önerileri al
+        async function getRecommendations() {
+            try {
+                const response = await fetch(`${API_URL}/get-recommendation/${sessionId}`);
+                const data = await response.json();
+                
+                // Sonuçları göster
+                document.getElementById('topsisSection').style.display = 'none';
+                document.getElementById('resultsSection').style.display = 'block';
+                
+                currentStep = 4;
+                updateProgress();
+                
+                displayRecommendations(data.recommendation);
+                
+            } catch (error) {
+                console.error('Öneri alma hatası:', error);
+            }
+        }
+        
+        // Önerileri göster
+        function displayRecommendations(recommendation) {
+            const recommendationsDiv = document.getElementById('recommendations');
+            const nextStepsDiv = document.getElementById('nextSteps');
+            
+            let html = `
+                <div style="background: #e3f2fd; padding: 20px; border-radius: 10px; margin-bottom: 20px;">
+                    <h3 style="color: #1565c0; margin-bottom: 10px;">${recommendation.title}</h3>
+                    <p>${recommendation.risk_assessment}</p>
+                    <p>${recommendation.horizon_assessment}</p>
+                    <p><em>${recommendation.scenario_explanation}</em></p>
+                </div>
+                
+                <h3>En İyi 3 Yatırım Önerisi</h3>
+            `;
+            
+            recommendation.recommendations.forEach(rec => {
+                html += `
+                    <div class="investment-card" style="background: ${getRankColor(rec.rank)};">
+                        <div>
+                            <span class="investment-rank">${rec.rank}</span>
+                            <span class="investment-name">${rec.investment}</span>
+                            <span class="investment-score">${(rec.score * 100).toFixed(1)} puan</span>
+                        </div>
+                        <div class="investment-details">
+                            ${rec.reason}
+                        </div>
+                    </div>
+                `;
+            });
+            
+            recommendationsDiv.innerHTML = html;
+            
+            // Sonraki adımları göster
+            let nextStepsHtml = '';
+            recommendation.next_steps.forEach((step, index) => {
+                nextStepsHtml += `<li>${step}</li>`;
+            });
+            nextStepsDiv.innerHTML = nextStepsHtml;
+        }
+        
+        // Sıralamaya göre renk
+        function getRankColor(rank) {
+            const colors = {
+                1: '#e8f5e9', // Açık yeşil
+                2: '#e3f2fd', // Açık mavi
+                3: '#fff3e0'  // Açık turuncu
+            };
+            return colors[rank] || '#ffffff';
+        }
+        
+        // Yatırım detaylarını göster
+        async function viewInvestmentDetails() {
+            alert('Yatırım detayları özelliği geliştirme aşamasındadır.');
+        }
+        
+        // Analizi yeniden başlat
+        function restartAnalysis() {
+            // Tüm bölümleri sıfırla
+            document.getElementById('preferencesSection').style.display = 'block';
+            document.getElementById('ahpSection').style.display = 'none';
+            document.getElementById('topsisSection').style.display = 'none';
+            document.getElementById('resultsSection').style.display = 'none';
+            
+            // Slider değerlerini sıfırla
+            document.getElementById('riskTolerance').value = 3;
+            document.getElementById('riskValue').textContent = '3';
+            
+            document.getElementById('investmentHorizon').value = 5;
+            document.getElementById('horizonValue').textContent = '5 yıl';
+            
+            document.getElementById('liquidityNeed').value = 3;
+            document.getElementById('liquidityValue').textContent = '3';
+            
+            document.getElementById('returnExpectation').value = 3;
+            document.getElementById('returnValue').textContent = '3';
+            
+            // İlerlemeyi sıfırla
+            currentStep = 1;
+            updateProgress();
+            
+            // Oturumu temizle
+            sessionId = null;
+        }
+        
+        // Yükleniyor göster
+        function showLoading() {
+            document.getElementById('loading').style.display = 'block';
+        }
+        
+        // Yükleniyor gizle
+        function hideLoading() {
+            document.getElementById('loading').style.display = 'none';
+        }
+        
+        // Sayfa yüklendiğinde ilerlemeyi güncelle
+        window.onload = function() {
+            updateProgress();
+            initializeSliders();
+        };
+    </script>
+</body>
+</html>
